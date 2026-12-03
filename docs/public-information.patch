@@ -1,0 +1,113 @@
+diff --git a/js/engine.js b/js/engine.js
+index e79e2b3..be66705 100644
+--- a/js/engine.js
++++ b/js/engine.js
+@@ -391,7 +391,25 @@ function counterDrawValue(p,n){
+ }
+ // 条件付き温存：次の相手の攻撃に対する手札の「守れる割合」。
+ // 相手の攻撃候補は公開情報（相手の山札＋手札の中身の区別なし）から取り、各候補のATを1枚以上の手札で受けられるかを数える
+-function threatList(o){return o.deck.concat(o.hand).filter(c=>c.type!=='support'&&c.dp>0&&c.color!=='秘').map(c=>({at:charAT(o)+c.at,green:c.color==='飛'}));}
++function publicPool(p, list, ownDeck=false) {
++  p=P[p.idx];
++  const deck=DECKS[p.deckKey];
++  list=list||(CONFIG.deckSize===30&&deck.list30)||deck.list;
++  const shown=new Set([...p.discard,...p.gYo,...p.gIn,...p.damage,...p.supports.map(s=>s.card)]);
++  if(ownDeck)for(const c of p.hand)shown.add(c);
++  if(G.bs)for(const side of [G.bs.atk,G.bs.def]){
++    if(side?.p.idx===p.idx&&(ownDeck||G.bs.stage!=='def')){
++      if(side.card)shown.add(side.card);
++      for(const c of side.heavy)shown.add(c);
++    }
++  }
++  const counts=new Map(list);
++  for(const c of shown)if(counts.has(c.name))counts.set(c.name,counts.get(c.name)-1);
++  const pool=[];
++  for(const [name,n] of counts)for(let i=0;i<n;i++)pool.push(Object.create(CARDS[name]));
++  return pool;
++}
++function threatList(o){return publicPool(o).filter(c=>c.type!=='support'&&c.dp>0&&c.color!=='秘').map(c=>({at:charAT(o)+c.at,green:c.color==='飛'}));}
+ function coverage(pl,hand,threats){
+   if(!threats.length)return 1;
+   const g=hand.filter(c=>c.type!=='support'&&c.color!=='秘');
+@@ -571,7 +589,7 @@ function setupGame(opts){
+   return {G,P};
+ }
+ let RNG=Math.random;
+-const engineAPI = {captureSubmitMod,dTaken,heavyHopeless,heavyPolicy,isGuard,cardBoost,threatList,coverage,cpuProfile,CPU_PROFILE_DEFAULT,CPU_PROFILE_COUNTER,CPU_PROFILES,inst,draw,mill,toBottom,log,rm,applyDamage,CONFIG,CARDS,CHARS,DECKS,AI,setupGame,runGame,get G(){return G},get P(){return P},yo,inn,gaugeAll,charAT,charDF,gpOK,baseUsable,canAttack,canDefend,heavyOK,computeTotals,cardVal,setRng:r=>{RNG=r},get RNG(){return RNG}};
++const engineAPI = {publicPool,captureSubmitMod,dTaken,heavyHopeless,heavyPolicy,isGuard,cardBoost,threatList,coverage,cpuProfile,CPU_PROFILE_DEFAULT,CPU_PROFILE_COUNTER,CPU_PROFILES,inst,draw,mill,toBottom,log,rm,applyDamage,CONFIG,CARDS,CHARS,DECKS,AI,setupGame,runGame,get G(){return G},get P(){return P},yo,inn,gaugeAll,charAT,charDF,gpOK,baseUsable,canAttack,canDefend,heavyOK,computeTotals,cardVal,setRng:r=>{RNG=r},get RNG(){return RNG}};
+ if (typeof module !== 'undefined' && module.exports) module.exports = engineAPI;
+ else window.UVS_ENGINE = engineAPI;
+ // Node用の互換（GitHub版では index.html 内の同じスコープで共有される関数を、Node の solver.js から参照できるようにする。挙動は変えない）
+diff --git a/js/solver.js b/js/solver.js
+index 028f176..39713e3 100644
+--- a/js/solver.js
++++ b/js/solver.js
+@@ -34,17 +34,14 @@ function shuffled(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floo
+ // 相手の実際のデッキの代わりに「そのキャラの標準デッキ」（Solver.hiddenModel[デッキ名]、30枚リスト）を想定し、そこから公開済みの札（捨て札・ゲージ・ダメージ・サポート置き場・場の札）を引いた残りを、相手の山札＋手札の候補とする
+ // 公開済みの札が想定にない時は単に差し引かない。候補が足りない時は想定のリストから補う。札は毎回別の物として作る（同じ物の使い回しはしない）
+ function hidOn(o){return P_().c_hidDeck==='do'&&Solver.hiddenModel&&Solver.hiddenModel[o.deckKey];}
+-function hiddenPool(o,need){const L=Solver.hiddenModel[o.deckKey];const cnt=new Map(L.map(([n,k])=>[n,k]));
+-  const seen=[...o.discard,...o.gYo,...o.gIn,...o.damage,...(o.supports||[]).map(x=>x.card||x)];const b=E.G.bs;
+-  if(b&&b.stage!=='def')for(const side of [b.atk,b.def])if(side&&side.p===o){if(side.card)seen.push(side.card);seen.push(...(side.heavy||[]));} // 防御の判断中（stage='def'）は攻撃札が裏向きなので公開済みに数えない
+-  for(const c of seen)if(c&&cnt.has(c.name)&&cnt.get(c.name)>0)cnt.set(c.name,cnt.get(c.name)-1);
+-  const out=[];for(const [n,k] of cnt)for(let i=0;i<k;i++)if(E.CARDS[n])out.push(Object.create(E.CARDS[n]));
++function hiddenPool(o,need){const L=Solver.hiddenModel[o.deckKey];
++  const out=E.publicPool(o,L);
+   let j=0;const names=L.map(x=>x[0]).filter(n=>E.CARDS[n]);while(out.length<need&&names.length){out.push(Object.create(E.CARDS[names[j%names.length]]));j++;}
+   return out;}
+ function sampleHand(o,hidden){
+   // hidden: 裏向きで提出済みの相手の攻撃札。防御側からは未知なので、提出前の手札として推定に含める
+   if(hidOn(o)){const n=o.hand.length+(hidden?1:0);return shuffled(hiddenPool(o,o.deck.length+n)).slice(0,n);}
+-  const pool=hidden?o.deck.concat(o.hand,[hidden]):o.deck.concat(o.hand);
++  const pool=E.publicPool(o);
+   return shuffled(pool).slice(0,o.hand.length+(hidden?1:0));
+ }
+ // 判断に使う資源評価プロファイル。ソルバーごとの上書き（実験用）を優先する
+@@ -67,7 +64,7 @@ function counterDrawValue(p,n){
+   return n*(gain-(p.deck.length<=10?160:25))-110;
+ }
+ // 相手の攻撃候補（公開情報：相手の山札＋手札の中身の区別なし）と、手札で受けられる割合
+-function threatList(o){return (hidOn(o)?hiddenPool(o,o.deck.length+o.hand.length):o.deck.concat(o.hand)).filter(c=>c.type!=='support'&&c.dp>0&&c.color!=='秘').map(c=>({at:charAT(o)+c.at,green:c.color==='飛'}));}
++function threatList(o){return (hidOn(o)?hiddenPool(o,o.deck.length+o.hand.length):E.publicPool(o)).filter(c=>c.type!=='support'&&c.dp>0&&c.color!=='秘').map(c=>({at:charAT(o)+c.at,green:c.color==='飛'}));}
+ function coverage(pl,hand,threats){
+   if(!threats.length)return 1;
+   const g=hand.filter(c=>c.type!=='support'&&c.color!=='秘');
+@@ -260,7 +257,7 @@ function evalBattle(A,D,atkCard,defCard,mode,decider=null){
+   else{
+     const bs={atk:{p:a,card:atkCard,heavy:aHeavy},def:{p:d,card:defCard,heavy:dHeavy},chainFrom:null,mode,lite:true};
+     // Same snapshot as real submissions; heavy rollouts retain it in side copies.
+-    E.captureSubmitMod?.(bs.atk,E.G.bs?.atk);E.captureSubmitMod?.(bs.def,E.G.bs?.def);
++    E.captureSubmitMod?.(bs.atk,E.G.bs?.stage==='def'?null:E.G.bs?.atk);E.captureSubmitMod?.(bs.def,E.G.bs?.def);
+     computeTotals(bs);
+     const hpBase=useHP();const hpA=Object.assign({},hpBase,{profile:modelProf?profOf(a):CPU_PROFILE_DEFAULT}),hpD=Object.assign({},hpBase,{profile:modelProf?profOf(d):CPU_PROFILE_DEFAULT});
+     let who=0,passes=0,count=0;const hctx={at:0,df:0,dp:0,isAtk:true}; // heavyPolicy に渡す局面（使い回す）
+@@ -389,7 +386,7 @@ function solveDefend(p,o,usable,mode){
+   const rows=usable.slice();rows.push(null);
+   const colNames=new Map();const samples=[];
+   const bs=E.G&&E.G.bs;
+-  const hidden=(cur&&cur.sampleFix&&bs&&bs.stage==='def'&&bs.atk.p.idx===o.idx)?bs.atk.card:null;
++  const hidden=(cur&&cur.sampleFix&&bs&&bs.stage==='def'&&bs.atk.p.idx===o.idx);
+   for(let s=0;s<useS().samples;s++){
+     const oh=sampleHand(o,hidden);const a=vplayer(o,oh);
+     const atks=oh.filter(c=>canAttack(a,c,mode)&&c.dp>0);
+@@ -428,9 +425,9 @@ function handUtility(p,hand,extraYo,extraIn,extraNames){
+   const gaugeNames=new Set(gaugeAll(p).map(x=>x.name));for(const n of extraNames)gaugeNames.add(n);
+   const Q0=P_();let chainV=0;
+   // v12（2026-11-06）：緑の守り札としての価値。相手の山札＋手札にある緑の枚数（デッキリストは公開情報）から、相手の緑の連撃を無条件で止められる価値を見積もる
+-  let gDefV=0;if(Q0.hUGreenDef){const o=E.P[1-p.idx];if(o){const og=o.deck.concat(o.hand).filter(x=>x.color==='飛'&&(!x.only||x.only===o.charName)).length;gDefV=Q0.hUGreenDef*Math.min(1,og/2);}}
++  let gDefV=0;if(Q0.hUGreenDef){const o=E.P[1-p.idx];if(o){const og=E.publicPool(o).filter(x=>x.color==='飛'&&(!x.only||x.only===o.charName)).length;gDefV=Q0.hUGreenDef*Math.min(1,og/2);}}
+   let gDefUsed=false;
+-  if(Q0.hUChainStart||Q0.hUChainStartDeck){const okG=x=>x.color==='飛'&&(!x.only||x.only===p.charName);chainV=hand.some(okG)?Q0.hUChainStart:p.deck.some(okG)?Q0.hUChainStartDeck:0;}
++  if(Q0.hUChainStart||Q0.hUChainStartDeck){const okG=x=>x.color==='飛'&&(!x.only||x.only===p.charName);chainV=hand.some(okG)?Q0.hUChainStart:E.publicPool(p,null,true).some(okG)?Q0.hUChainStartDeck:0;}
+   for(const c of hand){
+     const Q=P_();
+     if(c.type==='support'){const d=distGP(p,c,extraYo,extraIn);u+=W_.hand*Q.hUSupport/(1+d);continue;}
+@@ -448,7 +445,7 @@ function handUtility(p,hand,extraYo,extraIn,extraNames){
+   }
+   if(P_().hUCover){const o=E.P[1-p.idx];if(o)u+=W_.hand*P_().hUCover*coverage(p,hand,threatList(o));}
+   // 山札にある緑の前提札が揃う価値（将来の連撃）
+-  for(const c of p.deck)if(c.color==='飛'&&(!c.only||c.only===p.charName)){const have=c.needs.filter(n=>gaugeNames.has(n)).length;u+=W_.hand*P_().hUDeckGreen*have;}
++  for(const c of E.publicPool(p,null,true))if(c.color==='飛'&&(!c.only||c.only===p.charName)){const have=c.needs.filter(n=>gaugeNames.has(n)).length;u+=W_.hand*P_().hUDeckGreen*have;}
+   if(Q0.gTarget&&Q0.gTarget!=='none'&&Q0.w_gTarget)u+=W_.hand*Q0.w_gTarget*gaugeTargetVal(p,yo(p)+extraYo,inn(p)+extraIn,Q0.gTarget); // ゲージ目標
+   return u;
+ }
