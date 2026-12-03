@@ -24,3 +24,9 @@
 - `node verify/parity.js` はGitのf2783dfから旧HTMLを読み、DOMスタブ付きVMで開始画面まで初期化します。異なる5デッキの10組、先攻2通り、種7・77・9100で旧版・分割版VM・CommonJS版のSolverに独立して判断させます。デッキ順、CPU設定、全操作、各判断終了時と終局の乱数消費数、強調表示を含む全ログ、決着を比較します。
 - `node verify/browser-smoke.js` はWindowsのヘッドレスEdgeでfile://を開きます。開始画面でCPU観戦と演出なしを選び、対戦開始から勝敗ダイアログまで確認します。ブラウザ実行ファイルのパスは第1引数で指定できます。
 - 計測時は旧試験用の環境変数を設定せず、対局を直列で実行します。
+
+## 任意の公開情報パッチ
+
+[`public-information.patch`](public-information.patch) を `git apply docs/public-information.patch` で適用できます。相手の手札候補はデッキリストから公開済みの実物を一度ずつ差し引いて復元します。防御判断中の裏向き攻撃札は枚数のみを使い、その札の提出時補正も推定に流用しません。自分の山札に残る飛属性札の評価には自分の手札も差し引きます。経験則AIの脅威評価にも同じ候補生成を使います。
+
+適用後は `node verify/parity.js ../uvs-tune-v114-rf` でPC側を基準に照合できます。PC側からはモジュールと初期状態JSONを読みます。今回の60局は分割版VM・CommonJS版ともに60局一致しました。`git apply -R docs/public-information.patch` で分割時点の判断に戻せます。
