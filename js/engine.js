@@ -391,7 +391,25 @@ function counterDrawValue(p,n){
 }
 // 条件付き温存：次の相手の攻撃に対する手札の「守れる割合」。
 // 相手の攻撃候補は公開情報（相手の山札＋手札の中身の区別なし）から取り、各候補のATを1枚以上の手札で受けられるかを数える
-function threatList(o){return o.deck.concat(o.hand).filter(c=>c.type!=='support'&&c.dp>0&&c.color!=='秘').map(c=>({at:charAT(o)+c.at,green:c.color==='飛'}));}
+function publicPool(p, list, ownDeck=false) {
+  p=P[p.idx];
+  const deck=DECKS[p.deckKey];
+  list=list||(CONFIG.deckSize===30&&deck.list30)||deck.list;
+  const shown=new Set([...p.discard,...p.gYo,...p.gIn,...p.damage,...p.supports.map(s=>s.card)]);
+  if(ownDeck)for(const c of p.hand)shown.add(c);
+  if(G.bs)for(const side of [G.bs.atk,G.bs.def]){
+    if(side?.p.idx===p.idx&&(ownDeck||G.bs.stage!=='def')){
+      if(side.card)shown.add(side.card);
+      for(const c of side.heavy)shown.add(c);
+    }
+  }
+  const counts=new Map(list);
+  for(const c of shown)if(counts.has(c.name))counts.set(c.name,counts.get(c.name)-1);
+  const pool=[];
+  for(const [name,n] of counts)for(let i=0;i<n;i++)pool.push(Object.create(CARDS[name]));
+  return pool;
+}
+function threatList(o){return publicPool(o).filter(c=>c.type!=='support'&&c.dp>0&&c.color!=='秘').map(c=>({at:charAT(o)+c.at,green:c.color==='飛'}));}
 function coverage(pl,hand,threats){
   if(!threats.length)return 1;
   const g=hand.filter(c=>c.type!=='support'&&c.color!=='秘');
@@ -571,7 +589,7 @@ function setupGame(opts){
   return {G,P};
 }
 let RNG=Math.random;
-const engineAPI = {captureSubmitMod,dTaken,heavyHopeless,heavyPolicy,isGuard,cardBoost,threatList,coverage,cpuProfile,CPU_PROFILE_DEFAULT,CPU_PROFILE_COUNTER,CPU_PROFILES,inst,draw,mill,toBottom,log,rm,applyDamage,CONFIG,CARDS,CHARS,DECKS,AI,setupGame,runGame,get G(){return G},get P(){return P},yo,inn,gaugeAll,charAT,charDF,gpOK,baseUsable,canAttack,canDefend,heavyOK,computeTotals,cardVal,setRng:r=>{RNG=r},get RNG(){return RNG}};
+const engineAPI = {publicPool,captureSubmitMod,dTaken,heavyHopeless,heavyPolicy,isGuard,cardBoost,threatList,coverage,cpuProfile,CPU_PROFILE_DEFAULT,CPU_PROFILE_COUNTER,CPU_PROFILES,inst,draw,mill,toBottom,log,rm,applyDamage,CONFIG,CARDS,CHARS,DECKS,AI,setupGame,runGame,get G(){return G},get P(){return P},yo,inn,gaugeAll,charAT,charDF,gpOK,baseUsable,canAttack,canDefend,heavyOK,computeTotals,cardVal,setRng:r=>{RNG=r},get RNG(){return RNG}};
 if (typeof module !== 'undefined' && module.exports) module.exports = engineAPI;
 else window.UVS_ENGINE = engineAPI;
 // Node用の互換（GitHub版では index.html 内の同じスコープで共有される関数を、Node の solver.js から参照できるようにする。挙動は変えない）
